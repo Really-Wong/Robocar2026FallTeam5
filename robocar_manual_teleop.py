@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Run F710 teleoperation and toggle ROS bag capture from the gamepad."""
+"""Run F710 teleoperation and toggle camera capture from the gamepad."""
 
 import math
 import os
+import re
 import signal
 import subprocess
+import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
 import rclpy
@@ -33,6 +34,8 @@ class ManualTeleop(Node):
         self.camera_topic = self.declare_parameter(
             "camera_topic", "/camera/color/image_raw"
         ).value
+        self.capture_format = self.declare_parameter("capture_format", "bag").value
+        self.record_python = self.declare_parameter("record_python", sys.executable).value
         self.recordings_dir = Path(
             self.declare_parameter("recordings_dir", "/home/projects/recordings").value
         ).expanduser()
@@ -50,7 +53,7 @@ class ManualTeleop(Node):
         self.steering = 0.0
         self.throttle = 0.0
         self.recorder = None
-        self.bag_path = None
+        self.recording_path = None
         self.recording_stopping = False
         self.get_logger().info(f"Drive disabled. Publishing to {self.command_topic}.")
 
@@ -146,16 +149,39 @@ class ManualTeleop(Node):
         status = self.recorder.poll()
         if status is None:
             return
-        metadata = self.bag_path / "metadata.yaml"
-        if self.recording_stopping and metadata.is_file():
-            self.get_logger().info(f"Recording saved: {self.bag_path}")
+        if self.capture_format == "mp4":
+            output = self.recording_path / "video.mp4"
+            saved = status == 0 and output.is_file()
+        else:
+            output = self.recording_path
+            saved = self.recording_stopping and (output / "metadata.yaml").is_file()
+
+        if saved:
+            self.get_logger().info(f"Recording saved: {output}")
         else:
             self.get_logger().warn(
-                f"Recorder exited with status {status}. Check {self.bag_path}."
+                f"Recorder exited with status {status}. Check {self.recording_path}."
             )
         self.recorder = None
-        self.bag_path = None
+        self.recording_path = None
         self.recording_stopping = False
+
+    def reserve_recording_path(self):
+        self.recordings_dir.mkdir(parents=True, exist_ok=True)
+        next_number = 1
+        for entry in self.recordings_dir.iterdir():
+            match = re.fullmatch(r"run_([0-9]+)", entry.name)
+            if match:
+                next_number = max(next_number, int(match[1]) + 1)
+
+        # Reserve the session number. The recorder creates its own child directory.
+        while True:
+            session = self.recordings_dir / f"run_{next_number:03d}"
+            try:
+                session.mkdir()
+                return session
+            except FileExistsError:
+                next_number += 1
 
     def toggle_recording(self):
         self.check_recorder()
@@ -164,26 +190,32 @@ class ManualTeleop(Node):
                 self.stop_recording()
             return
 
-        if self.count_publishers(self.camera_topic) == 0:
+        if self.capture_format == "bag" and self.count_publishers(self.camera_topic) == 0:
             self.get_logger().warn(f"No camera publisher on {self.camera_topic}.")
             return
 
-        path = self.recordings_dir / datetime.now().strftime("run_%Y%m%d_%H%M%S_%f")
         try:
-            self.recordings_dir.mkdir(parents=True, exist_ok=True)
-            self.recorder = subprocess.Popen(
-                ["ros2", "bag", "record", "-o", str(path), "--topics", self.camera_topic],
-                start_new_session=True,
-            )
+            session = self.reserve_recording_path()
+            if self.capture_format == "mp4":
+                path = session / "rgb"
+                script = Path(__file__).resolve().with_name("record_rgb.py")
+                command = [
+                    self.record_python, str(script), "--output", str(path),
+                    "--until-stopped", "--mp4",
+                ]
+            else:
+                path = session / "bag"
+                command = ["ros2", "bag", "record", "-o", str(path), "--topics", self.camera_topic]
+            self.recorder = subprocess.Popen(command, start_new_session=True)
         except OSError as exc:
             self.get_logger().error(f"Could not start recording: {exc}")
             return
-        self.bag_path = path
+        self.recording_path = path
         self.get_logger().info(f"Starting recording: {path}")
 
     def stop_recording(self):
         self.recording_stopping = True
-        self.get_logger().info("Stopping recorder and finalizing the bag.")
+        self.get_logger().info("Stopping recorder and finalizing the recording.")
         try:
             os.killpg(self.recorder.pid, signal.SIGINT)
         except ProcessLookupError:
@@ -198,7 +230,7 @@ class ManualTeleop(Node):
             try:
                 self.recorder.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                self.get_logger().error("Recorder is still finalizing. Check the bag directory.")
+                self.get_logger().error("Recorder is still finalizing. Check the recording directory.")
 
 
 def main():
