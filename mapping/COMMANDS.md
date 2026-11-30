@@ -378,11 +378,42 @@ cat "$nav_config/node_config.yaml"
 cat "$nav_config/car_config.yaml"
 ```
 
-**Car container, team launcher.** If the team already installed the three scripts together, locate the launcher with `find /home/projects -name manual_capture.launch.py` and change into its directory with `cd`. For a first checkout use the block below. `git clone` gets the current launcher, teleop and recorder. `cd` enters the checkout and `ls` verifies all three files are next to each other. The controller uses the **repository-root** `record_rgb.py`, which accepts `--mp4` and `--until-stopped`. The standalone test earlier used a separate file under `mapping/capture/`. [Controller launcher](../manual_capture.launch.py) · [Teleop](../robocar_manual_teleop.py) · [Controller recorder](../record_rgb.py)
+### Install the team launcher on a fresh course workspace
+
+On Team 5’s configured car, skip the copy and patch steps. Go directly to **Open the installed launcher folder** below.
+
+**Pi host, first installation.** The team keeps the controller source at `~/robocar-manual-capture`. If it is missing, `git clone https://github.com/Really-Wong/Robocar2026FallTeam5.git ~/robocar-manual-capture` creates a checkout. In the block below, `cd` enters that folder. The loop copies each file into the container’s shared ROS workspace and stops on a copy error. The controller uses the **repository-root** `record_rgb.py` with `--until-stopped --mp4`. The earlier standalone test used the recorder in `mapping/capture/`. [Controller launcher](../manual_capture.launch.py) · [Teleop](../robocar_manual_teleop.py) · [Controller recorder](../record_rgb.py)
 
 ```bash
-git clone https://github.com/Really-Wong/Robocar2026FallTeam5.git /home/projects/team5-capture &&
-cd /home/projects/team5-capture &&
+cd ~/robocar-manual-capture &&
+for file in manual_capture.launch.py robocar_manual_teleop.py record_rgb.py \
+  vesc_command_timeout.patch robocar_calibration.patch; do
+  docker cp "$file" "robocar_team5:/home/projects/ros2_ws/src/$file" || break
+done
+```
+
+**Car container, fresh compatible course checkout only.** The first four assignments identify the ROS source tree and its two affected submodules. Each `git apply --check` tests whether its patch fits the installed revision. Both checks must succeed before either change is applied. The actuator patch supplies the team’s VESC timeout and serial-client changes. The calibration patch supplies the settings loaded by the launcher. `colcon build` rebuilds those two packages and `source` loads the result. If a check fails, inspect the installed revision and whether the changes already exist before continuing. [Actuator patch](../vesc_command_timeout.patch) · [Calibration patch](../robocar_calibration.patch)
+
+```bash
+source_ros2
+cd /home/projects/ros2_ws &&
+src_dir="$PWD/src" &&
+hub="$src_dir/ucsd_robocar_hub2" &&
+actuator="$hub/ucsd_robocar_actuator2_pkg" &&
+calibration="$hub/ucsd_robocar_lane_detection2_pkg" &&
+git -C "$actuator" apply --check "$src_dir/vesc_command_timeout.patch" &&
+git -C "$calibration" apply --check "$src_dir/robocar_calibration.patch" &&
+git -C "$actuator" apply "$src_dir/vesc_command_timeout.patch" &&
+git -C "$calibration" apply "$src_dir/robocar_calibration.patch" &&
+colcon build --symlink-install --packages-select \
+  ucsd_robocar_actuator2_pkg ucsd_robocar_lane_detection2_pkg &&
+source install/setup.bash
+```
+
+**Car container. Open the installed launcher folder.** `cd` selects the team’s actual deployment directory. `ls` verifies that the three adjacent scripts the launcher needs are present.
+
+```bash
+cd /home/projects/ros2_ws/src &&
 ls manual_capture.launch.py robocar_manual_teleop.py record_rgb.py
 ```
 
@@ -409,7 +440,7 @@ ros2 launch "$PWD/manual_capture.launch.py" preview:=true \
   capture_format:=mp4 record_python:="$capture_python"
 ```
 
-Tap the controller’s **record button** (ROS button index `3`) to start, then tap it again to finish. Wait for **Recording saved**. The path is `/home/projects/recordings/run_NNN/rgb/video.mp4`. The script chooses the next run number. Preview leaves the VESC off. For the team’s configured driving session, end the preview with Control-C, use the same launch command with `preview:=false`, and center the throttle before toggling drive (ROS button index `1`).
+Tap the controller’s **record button** (ROS button index `3`) to start, then tap it again to finish. Wait for **Recording saved**. The path is `/home/projects/recordings/run_NNN/rgb/video.mp4`. The script chooses the next run number. Preview leaves the VESC off. For the team’s configured driving session, end the preview with Control-C, use the same launch command with `preview:=false`, and center the throttle before toggling drive (ROS button index `1`). Follow the team’s stand checks in the [driving instructions](../README.md) before a floor run.
 
 **Car container, older ROS bag mode.** After ending the previous launcher, this starts the ROS OAK-D driver and records the launcher’s RGB topic when you tap the same record button. The second tap finalizes `run_NNN/bag/`. In a sourced container shell, `ros2 bag info /home/projects/recordings/run_002/bag` shows that bag’s storage type, topics and message counts.
 
