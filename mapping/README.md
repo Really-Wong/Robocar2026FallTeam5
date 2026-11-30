@@ -2,6 +2,8 @@
 
 This UCSD ECE 148 project turns a moving OAK-D camera recording into a 3D scene you can explore in SuperSplat. The Raspberry Pi records RGB video. COLMAP estimates camera poses and sparse 3D points from overlapping frames. Splatfacto trains the Gaussian scene on the UCSD GPU. A Mac handles file transfers and viewing.
 
+**[Command guide with explanations](COMMANDS.md)** · [Pi and camera setup](COMMANDS.md#prepare-the-pi-and-test-the-camera) · [Upload an MP4](COMMANDS.md#upload-one-mp4) · [Export and view a finished run](COMMANDS.md#export-the-trained-scene)
+
 Run the Mac commands from the repository’s `mapping/` directory. The GPU commands use the course workspace’s `~/robocar-splats` directory.
 
 ## Real recording
@@ -74,7 +76,7 @@ scp -r "$cluster:$course_project/outputs/earlier_clip_01_model1" "$backup/output
 
 **Existing MP4.** Go directly to step 2. Choose footage where the camera moves past stationary objects and sees the same details from multiple positions.
 
-**MP4s from the team's controller recorder.** When the recorder starts writing MP4s, open a Mac Terminal on the same network as the Pi. If your teammate keeps the existing container and recording folder, run this from `mapping/` and leave the window open.
+**MP4s from the team's controller recorder.** The current team launcher supports `capture_format:=mp4` and saves `/home/projects/recordings/run_NNN/rgb/video.mp4` in the car container. For the [controller recording command](COMMANDS.md#record-with-the-controller), use the three scripts from the repository root together. On a Mac on the same network, run this from `mapping/` and leave the window open.
 
 ```bash
 python3 capture/pull_videos.py --container robocar_team5 --watch
