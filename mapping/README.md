@@ -62,10 +62,11 @@ scp -r "$cluster:$course_project/outputs/earlier_clip_01_model1" "$backup/output
 | File or directory | Use |
 | --- | --- |
 | [record_rgb.py](capture/record_rgb.py) | Record OAK-D RGB on the Pi with DepthAI v3. Writes H.264, timestamps and a capture summary. |
+| [pull_videos.py](capture/pull_videos.py) | Copy finished MP4s to the Mac and watch for new recordings. [Mac instructions](capture/README.md) |
 | [splat_pipeline.sh](reconstruction/splat_pipeline.sh) | Process video or images, inspect every sparse model, select one to train, and export the trained run. |
 | [export_bag_images.py](rosbag/export_bag_images.py) and [requirements-bag.txt](rosbag/requirements-bag.txt) | Optional Mac utility for extracting JPEGs and timestamps from a ROS 2 MCAP bag. |
-| [examples/splat_test_scene](examples/splat_test_scene/) | Original practice dataset with 32 rendered views, known camera poses and 6,500 colored seed points. |
-| [RoboCar_From_Zero.zip](docs/RoboCar_From_Zero.zip) | Original Mac setup references for the Pi, camera and class software. |
+| [examples/splat_test_scene](examples/splat_test_scene/) | The original generator and camera poses for the 32-view colored-block practice scene. |
+| [Mac first session](docs/setup/START_HERE_MAC.md) and [complete original setup guide](docs/setup/README.md) | Mac setup references for the Pi, camera and class software. |
 
 ## Reproduce the workflow
 
@@ -73,7 +74,15 @@ scp -r "$cluster:$course_project/outputs/earlier_clip_01_model1" "$backup/output
 
 **Existing MP4.** Go directly to step 2. Choose footage where the camera moves past stationary objects and sees the same details from multiple positions.
 
-**New OAK-D recording.** From the mapping directory on the Mac, run the block below with the Pi powered and on the same network. The team's Pi already has `~/robocar-splats/.venv` with system Python 3.11 and DepthAI v3, plus FFmpeg on the Pi host. Change the hostname for another car. When the recorder prints `Recording to`, move the camera slowly around the subject.
+**MP4s from the team's controller recorder.** When the recorder starts writing MP4s, open a Mac Terminal on the same network as the Pi. If your teammate keeps the existing container and recording folder, run this from `mapping/` and leave the window open.
+
+```bash
+python3 capture/pull_videos.py --container robocar_team5 --watch
+```
+
+Each finished MP4 appears in `~/Documents/RoboCar/recordings/` under its original run folder. Press Control-C to stop. If the teammate picks a different directory, pass it with `--source`. For uploads from the Pi host or a one-time copy, see the [Mac transfer commands](capture/README.md). Continue with step 2 once you have a clip.
+
+**New OAK-D recording with the standalone recorder.** From the mapping directory on the Mac, run the block below with the Pi powered and on the same network. The team's Pi already has `~/robocar-splats/.venv` with system Python 3.11 and DepthAI v3, plus FFmpeg on the Pi host. Change the hostname for another car. When the recorder prints `Recording to`, move the camera slowly around the subject.
 
 ```bash
 pi_login=pi@ucsdrobocar-148-05.local
@@ -82,14 +91,14 @@ ssh "$pi_login" "
   cd ~/robocar-splats &&
   .venv/bin/python -u - --output sessions/$take --seconds 30 --fps 15 &&
   cd sessions/$take &&
-  ffmpeg -nostdin -n -loglevel error -framerate 15 -i video.h264 -c:v copy video.mp4
-" < capture/record_rgb.py &&
-mkdir -p sessions &&
-scp -r "$pi_login:/home/pi/robocar-splats/sessions/$take" sessions/ &&
-open -a 'QuickTime Player' "sessions/$take/video.mp4"
+  ffmpeg -nostdin -n -loglevel error -framerate 15 -i video.h264 -c:v copy video.partial.mp4 &&
+  mv -n video.partial.mp4 video.mp4
+" < capture/record_rgb.py
 ```
 
-**ROS bag from the teammate.** The separate recording `run_002/bag` contains `metadata.yaml` and `bag_0.mcap`. Keep the entire directory together. If it is still inside the car container, retrieve it from the Mac.
+In a second Mac Terminal, run `python3 capture/pull_videos.py --watch` from `mapping/`. The standalone recorder saves to the Pi host. Its videos appear in `~/Documents/RoboCar/sessions/` on the Mac. Open the session’s `video.mp4` in QuickTime and continue with step 2.
+
+**Older ROS bag (optional).** The separate recording `run_002/bag` contains `metadata.yaml` and `bag_0.mcap`. Keep the entire directory together. If it is still inside the car container, retrieve it from the Mac.
 
 ```bash
 dest="$HOME/Documents/RoboCar/recordings"
@@ -184,16 +193,15 @@ bash splat_pipeline.sh export "$config" exports/selected_run
 
 ### Optional practice run
 
-The colored-block example already includes camera poses. Its `points.ply` contains the starting point cloud. The trained Gaussian PLY is produced by `ns-export`. To repeat the short test, run this inside the GPU pod.
+The colored-block example uses 32 known camera poses. After uploading the example in step 2, run these commands in the GPU pod to recreate the original 32 images, camera metadata and 6,500 seed points and train the example. If you already generated the dataset, reuse it and run only the training command. After training, `ns-export` writes the Gaussian PLY that opens in SuperSplat.
 
 ```bash
-cd ~/robocar-splats
-ns-train splatfacto --data "$PWD/examples/splat_test_scene" --experiment-name splat_test_scene --max-num-iterations 1000 --vis tensorboard
+cd ~/robocar-splats &&
+mkdir -p data/practice &&
+python3 examples/splat_test_scene/generate.py data/practice/colored_blocks.zip &&
+python3 -m zipfile -e data/practice/colored_blocks.zip data/practice &&
+ns-train splatfacto --data "$PWD/data/practice/splat_test_scene" --experiment-name splat_test_scene --max-num-iterations 1000 --vis tensorboard
 ```
-
-The image below is one of the 32 synthetic input views.
-
-![Colored blocks on the practice scene floor](examples/splat_test_scene/images/view_008.png)
 
 ## References
 
