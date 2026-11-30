@@ -4,7 +4,7 @@ This ECE 148 team repository includes the car's Gaussian splat mapping workflow.
 
 ## Manual driving and recording
 
-The team’s ROS 2 [launch file](manual_capture.launch.py) starts the F710 and teleoperation node. The [teleop script](robocar_manual_teleop.py) also toggles ROS bag capture from the controller. The mapping tools can process the resulting camera images offline.
+The team’s ROS 2 [launch file](manual_capture.launch.py) starts the F710 and teleoperation node. The [teleop script](robocar_manual_teleop.py) handles recording from the controller. The mapping guide covers direct MP4 recordings and previously captured ROS bags.
 
 ## Gaussian splat mapping
 
@@ -12,9 +12,9 @@ Start with the [mapping guide](mapping/README.md) for recording, transfer, recon
 
 | Directory | Contents |
 | --- | --- |
-| [Capture](mapping/capture/) | OAK-D recorder for the Raspberry Pi |
+| [Capture](mapping/capture/) | OAK-D recorder for the Raspberry Pi and automatic MP4 transfer to a Mac |
 | [ROS bags](mapping/rosbag/) | Offline extraction of color images and timestamps from a ROS 2 bag |
 | [Reconstruction](mapping/reconstruction/) | Video or image processing, COLMAP model inspection, Splatfacto training and PLY export |
-| [Examples](mapping/examples/) | Colored-block practice dataset with known camera poses |
+| [Examples](mapping/examples/) | Reproducible colored-block practice scene and its known camera poses |
 | [Results](mapping/results/) | Measured registration and reprojection statistics for both COLMAP models |
 | [Setup notes](mapping/docs/) | Original Mac and Raspberry Pi setup guides |
