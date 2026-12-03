@@ -4,6 +4,10 @@ This ECE 148 team repository includes the car's Gaussian splat mapping workflow.
 
 **[Step-by-step command guide](mapping/COMMANDS.md)** · [I have an MP4](mapping/COMMANDS.md#upload-one-mp4) · [Training just finished](mapping/COMMANDS.md#export-the-trained-scene)
 
+## LiDAR-only 2D mapping
+
+Use the [LiDAR command guide](mapping/lidar/README.md) to copy MCAP recordings from the car, inspect the laser scans, and build a 2D occupancy map with Cartographer on a Mac. A simulated room is included for testing the workflow.
+
 ## Manual driving and recording
 
 The team’s ROS 2 [launch file](manual_capture.launch.py) starts the F710 and teleoperation node. The [teleop script](robocar_manual_teleop.py) handles recording from the controller. The mapping guide covers direct MP4 recordings and previously captured ROS bags.

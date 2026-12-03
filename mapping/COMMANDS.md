@@ -4,6 +4,7 @@ Use this guide to take an OAK-D recording from Team 5’s car to a Gaussian spla
 
 | What you have now | Where to start |
 | --- | --- |
+| A LiDAR MCAP from the car | [Inspect the LaserScan recording and build a 2D occupancy map](lidar/README.md) |
 | An MP4 in `~/Documents/RoboCar/recordings/` | [Set the Mac paths](#set-the-mac-paths), then [upload one MP4](#upload-one-mp4) |
 | A terminal that says **Training Finished** | [Export the trained scene](#export-the-trained-scene), then [download it to the Mac](#download-and-open-the-splat) |
 | A finished run still on the Pi | [Copy recordings to the Mac](#copy-recordings-to-the-mac) |
