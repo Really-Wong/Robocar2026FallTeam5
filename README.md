@@ -25,6 +25,6 @@ Tap Drive to enable manual control. New recordings go to `~/robocar-recordings/r
 | --- | --- |
 | Install or share the Pi setup | [setup/](setup/START.md) |
 | Edit the ROS launcher, gamepad controls or camera recorder | [code/](code/) |
-| Connect sensors and verify readings | [LiDAR](sensor-guides/LIDAR.md) · [GPS](sensor-guides/GPS.md) |
+| Connect sensors and verify readings | [LiDAR](sensor-guides/LIDAR.md) 
 | Build a 3D scene from an MP4 | Copy [mapping/splat/](mapping/splat/) and follow its [GPU guide](mapping/splat/GUIDE.md). |
 | Build a 2D map from a scan bag | Copy [mapping/slam/](mapping/slam/) to the mapping computer. Inside it run `bash lidar.sh setup`, then `bash lidar.sh demo`. [Use your own recording](sensor-guides/LIDAR.md#4-inspect-and-map-the-recording) |
