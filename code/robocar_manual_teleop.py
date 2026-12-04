@@ -52,7 +52,7 @@ class ManualTeleop(Node):
         self.previous_buttons = None
         self.steering = 0.0
         self.throttle = 0.0
-        self.recorder = None
+        self.recorders = {}
         self.recording_path = None
         self.recording_stopping = False
         self.get_logger().info(f"Drive disabled. Publishing to {self.command_topic}.")
@@ -144,17 +144,45 @@ class ManualTeleop(Node):
         self.check_recorder()
 
     def check_recorder(self):
-        if self.recorder is None:
+        if not self.recorders:
             return
-        status = self.recorder.poll()
-        if status is None:
+        statuses = {kind: proc.poll() for kind, proc in self.recorders.items()}
+        if all(status is None for status in statuses.values()):
             return
-        if self.capture_format == "mp4":
-            output = self.recording_path / "video.mp4"
+        if None in statuses.values():
+            if not self.recording_stopping:
+                self.get_logger().warn("One recorder exited early. Finalizing the other recorder.")
+                self.stop_recording()
+            return
+
+        for kind, status in statuses.items():
+            self.report_result(kind, status)
+        self.recorders.clear()
+        self.recording_path = None
+        self.recording_stopping = False
+
+    def report_result(self, kind, status):
+        if kind == "mp4":
+            output = self.recording_path / "rgb" / "video.mp4"
             saved = status == 0 and output.is_file()
         else:
-            output = self.recording_path
+            output = self.recording_path / kind
             saved = self.recording_stopping and (output / "metadata.yaml").is_file()
+
+        if saved and kind == "lidar":
+            import yaml
+
+            try:
+                metadata = yaml.safe_load((output / "metadata.yaml").read_text())
+                topics = metadata["rosbag2_bagfile_information"]["topics_with_message_count"]
+                count = sum(t["message_count"] for t in topics
+                            if t["topic_metadata"]["name"] == "/scan"
+                            and t["topic_metadata"]["type"] == "sensor_msgs/msg/LaserScan")
+                saved = count > 0
+                self.get_logger().info(f"Recorded {count} LD06 scans.")
+            except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
+                saved = False
+                self.get_logger().warn(f"Could not verify scan count: {exc}")
 
         if saved:
             self.get_logger().info(f"Recording saved: {output}")
@@ -162,9 +190,6 @@ class ManualTeleop(Node):
             self.get_logger().warn(
                 f"Recorder exited with status {status}. Check {self.recording_path}."
             )
-        self.recorder = None
-        self.recording_path = None
-        self.recording_stopping = False
 
     def reserve_recording_path(self):
         self.recordings_dir.mkdir(parents=True, exist_ok=True)
@@ -185,7 +210,7 @@ class ManualTeleop(Node):
 
     def toggle_recording(self):
         self.check_recorder()
-        if self.recorder is not None:
+        if self.recorders:
             if not self.recording_stopping:
                 self.stop_recording()
             return
@@ -194,43 +219,57 @@ class ManualTeleop(Node):
             self.get_logger().warn(f"No camera publisher on {self.camera_topic}.")
             return
 
+        if self.capture_format in ("lidar", "both") and self.count_publishers("/scan") == 0:
+            self.get_logger().warn("Waiting for LD06 on /scan. Press Record again when ready.")
+            return
+
         try:
             session = self.reserve_recording_path()
-            if self.capture_format == "mp4":
-                path = session / "rgb"
+            self.recording_path = session
+            commands = {}
+            if self.capture_format in ("lidar", "both"):
+                commands["lidar"] = ["ros2", "bag", "record", "-s", "mcap",
+                                     "-o", str(session / "lidar"), "--topics",
+                                     "/scan", "/tf", "/tf_static"]
+            if self.capture_format in ("mp4", "both"):
                 script = Path(__file__).resolve().with_name("record_rgb.py")
-                command = [
-                    self.record_python, str(script), "--output", str(path),
-                    "--until-stopped", "--mp4",
-                ]
-            else:
-                path = session / "bag"
-                command = ["ros2", "bag", "record", "-o", str(path), "--topics", self.camera_topic]
-            self.recorder = subprocess.Popen(command, start_new_session=True)
+                commands["mp4"] = [self.record_python, str(script), "--output",
+                                   str(session / "rgb"), "--until-stopped", "--mp4"]
+            if self.capture_format == "bag":
+                commands["bag"] = ["ros2", "bag", "record", "-o", str(session / "bag"),
+                                   "--topics", self.camera_topic]
+            for kind, command in commands.items():
+                self.recorders[kind] = subprocess.Popen(command, start_new_session=True)
         except OSError as exc:
             self.get_logger().error(f"Could not start recording: {exc}")
+            if self.recorders:
+                self.stop_recording()
             return
-        self.recording_path = path
-        self.get_logger().info(f"Starting recording: {path}")
+        self.get_logger().info(f"Starting recording: {session}")
 
     def stop_recording(self):
         self.recording_stopping = True
-        self.get_logger().info("Stopping recorder and finalizing the recording.")
-        try:
-            os.killpg(self.recorder.pid, signal.SIGINT)
-        except ProcessLookupError:
-            pass
+        self.get_logger().info("Finalizing recording.")
+        for proc in self.recorders.values():
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGINT)
+                except ProcessLookupError:
+                    pass
 
     def close(self):
         if rclpy.ok():
             self.disable_drive("teleop shutting down")
-        if self.recorder is not None and self.recorder.poll() is None:
+        if self.recorders:
             if not self.recording_stopping:
                 self.stop_recording()
-            try:
-                self.recorder.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.get_logger().error("Recorder is still finalizing. Check the recording directory.")
+            deadline = time.monotonic() + 25
+            for proc in self.recorders.values():
+                try:
+                    proc.wait(timeout=max(0, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    self.get_logger().warn(f"Still finalizing. Check {self.recording_path}.")
+            self.check_recorder()
 
 
 def main():

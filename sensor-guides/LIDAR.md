@@ -18,12 +18,12 @@ Look for both a Client and a Server version. From a fresh checkout, run:
 
 ```bash
 git clone https://github.com/Really-Wong/Robocar2026FallTeam5.git
-cd Robocar2026FallTeam5/mapping/lidar
+cd Robocar2026FallTeam5/mapping/slam
 mkdir -p bags outputs
 bash lidar.sh setup
 ```
 
-If you already have the checkout, enter its `mapping/lidar` folder. If you are using the original team ZIP, use `cd ~/Downloads/Team05-LiDAR` instead. Run all subsequent Mac commands from that LiDAR folder. Setup builds a local Docker image with ROS 2 Jazzy, the bag readers, and Cartographer.
+If you already have the checkout, enter its `mapping/slam` folder. If you are using the original team ZIP, use `cd ~/Downloads/Team05-LiDAR` instead. Run all subsequent Mac commands from that LiDAR folder. Setup builds a local Docker image with ROS 2 Jazzy, the bag readers, and Cartographer.
 
 ## 2. Test with the simulated room
 
@@ -36,6 +36,17 @@ bash lidar.sh demo && open outputs
 Open `map.png` inside the newly printed `demo-…` folder. The demo generates 301 scans over 30 seconds at 10 Hz in a 7 × 5 m room with a square pillar. Look for the four outside walls and the visible sides of the pillar. White is observed free space, dark edges are occupied, and gray is unknown. A gray wedge can extend behind the pillar where the laser could not see. This test exercises the entire file-to-map workflow before a car recording is available.
 
 ## 3. Copy a run from the car to the Mac
+
+For portable capture, use the Pi host recordings folder. From the Mac terminal inside the copied SLAM folder, run:
+
+```bash
+printf 'Pi SSH login (user@hostname): ' && read -r pi_login
+printf 'Run folder: ' && read -r run
+mkdir -p bags
+scp -r "$pi_login:robocar-recordings/$run" bags/
+```
+
+Continue with section 4. For recordings made in the original course container, use the alternative procedure below.
 
 The team keeps recordings inside the Pi's `robocar_team5` Docker container at `/home/projects/recordings`. First copy the selected run onto the Pi host, then use `scp` from the Mac. Keep the entire run folder so a split bag retains all its MCAP segments and metadata.
 

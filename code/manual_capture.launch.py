@@ -40,6 +40,13 @@ def generate_launch_description():
         ])),
     )
 
+    lidar = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(PathJoinSubstitution([
+            FindPackageShare("ucsd_robocar_sensor2_pkg"), "launch", "lidar_ld06.launch.py",
+        ])),
+        condition=IfCondition(PythonExpression(["'", capture_format, "' in ('lidar', 'both')"])),
+    )
+
     joystick = Node(
         package="joy",
         executable="joy_node",
@@ -58,6 +65,7 @@ def generate_launch_description():
     )
 
     teleop = ExecuteProcess(
+        sigterm_timeout="30",
         cmd=[
             sys.executable, "-u", str(teleop_script),
             "--ros-args", "-p", ["preview:=", preview],
@@ -90,8 +98,8 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "capture_format",
             default_value="bag",
-            choices=["bag", "mp4"],
-            description="Choose ROS bag capture or on-camera H.264 saved as MP4.",
+            choices=["bag", "mp4", "lidar", "both"],
+            description="Choose a camera bag, camera MP4, LD06 scan bag, or both MP4 and LD06.",
         ),
         DeclareLaunchArgument(
             "record_python",
@@ -99,6 +107,7 @@ def generate_launch_description():
             description="Python interpreter with DepthAI v3 for MP4 recording.",
         ),
         camera,
+        lidar,
         joystick,
         actuator,
         teleop,
