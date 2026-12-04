@@ -1,14 +1,13 @@
 # RoboCar mapping command guide
 
+Copy this entire folder for the GPU helper, practice data generator, and optional ROS bag image extractor. In a Nerfstudio GPU environment, run `bash splat_pipeline.sh --help` to see the commands.
+
 Use this guide to take an OAK-D recording from Team 5’s car to a Gaussian splat you can open on a Mac. Copy one code block at a time. Each block names the machine where it runs. Enter just the commands inside the box. A line ending in `\` continues on the next line. A line ending in `&&` runs the next command only after the previous one succeeds.
 
 | What you have now | Where to start |
 | --- | --- |
-| A LiDAR MCAP from the car | [Inspect the LaserScan recording and build a 2D occupancy map](lidar/README.md) |
 | An MP4 in `~/Documents/RoboCar/recordings/` | [Set the Mac paths](#set-the-mac-paths), then [upload one MP4](#upload-one-mp4) |
 | A terminal that says **Training Finished** | [Export the trained scene](#export-the-trained-scene), then [download it to the Mac](#download-and-open-the-splat) |
-| A finished run still on the Pi | [Copy recordings to the Mac](#copy-recordings-to-the-mac) |
-| An assembled car and a Mac | [Prepare the Pi and test the camera](#prepare-the-pi-and-test-the-camera), then [record with the controller](#record-with-the-controller) |
 | An older MCAP bag or the colored-block example | [Extract images from a ROS bag](#extract-images-from-a-ros-bag) or [train the practice scene](#train-the-practice-scene) |
 
 | Terminal | How to recognize it | What runs there |
@@ -38,7 +37,7 @@ local_car="$HOME/Documents/RoboCar"
 mkdir -p "$local_car/recordings" "$local_car/sessions" "$local_car/exports"
 ```
 
-**Mac, once for the team scripts.** This downloads the repository into its own folder alongside your recordings. If you already cloned it here, use `git -C "$local_car/Robocar2026FallTeam5" pull --ff-only` to bring in updates. The MP4-to-splat commands below can run directly with the tools in the GPU image.
+**Mac, once for the team scripts.** This downloads the repository into its own folder alongside your recordings. If you already cloned it here, use `git -C "$local_car/Robocar2026FallTeam5" pull --ff-only` to bring in updates. If you copied just the splat folder, set the mapping variable later in this guide to that local folder. The MP4-to-splat commands below can run directly with the tools in the GPU image.
 
 ```sh
 git clone https://github.com/Really-Wong/Robocar2026FallTeam5.git "$local_car/Robocar2026FallTeam5"
@@ -255,237 +254,12 @@ scp -r "${cluster}:${project}/outputs/${export_name}" "$backup/outputs/"
 
 When the files you need are on course storage and the run has finished, `exit` leaves the pod shell. On the **DSMLP login host**, run `kubectl get pods` to check whether the allocation is still running. If you are finished with your own `robocar-splats` pod, `kubectl delete pod robocar-splats` releases its GPU and ends processes in that pod. [UCSD course cluster instructions](https://ucsd-silberman-classes-and-projects.github.io/Markdown-Instructions/donkeysim.html#s8)
 
-## Prepare the Pi and test the camera
-
-**Mac.** Power the car and connect the Mac to a network that can reach the Pi. Run the [Mac path and clone commands](#set-the-mac-paths) once. This opens a login shell on Team 5’s Pi. SSH password entry is invisible as you type.
-
-```sh
-ssh pi@ucsdrobocar-148-05.local
-```
-
-**Pi host.** These commands identify the machine, OS, CPU architecture, active Python and system Python, in that order. Team 5 saw Debian 12, `aarch64`, a Miniforge Python in `(base)` and Debian Python 3.11.2 at `/usr/bin/python3`.
-
-```bash
-hostname
-cat /etc/os-release
-uname -m
-command -v python3
-python3 --version
-/usr/bin/python3 --version
-```
-
-**Pi host, first-time setup.** If the prompt starts with `(base)`, run `conda deactivate` to leave that environment. `apt update` refreshes the package list. `apt install` adds virtual-environment support, USB tools and FFmpeg. The remaining commands make a project folder, create a virtual environment with **system Python**, activate it, install DepthAI v3 and print the installed version. For an existing environment, just change directory and run `source .venv/bin/activate`.
-
-```bash
-sudo apt update &&
-sudo apt install -y python3-venv libusb-1.0-0 usbutils ffmpeg &&
-mkdir -p ~/robocar-splats/sessions &&
-cd ~/robocar-splats &&
-/usr/bin/python3 -m venv .venv &&
-source .venv/bin/activate &&
-python -m pip install --upgrade pip &&
-python -m pip install 'depthai>=3,<4' &&
-python -c 'import depthai as dai; print("DepthAI version:", dai.__version__)'
-```
-
-**Pi host, camera idle.** `lsusb` lists the physical USB devices. The first Python command asks DepthAI to discover the OAK-D. The next opens it, reads the negotiated USB speed and connected camera sockets, and releases it when the block ends. Team 5 saw `03e7:2485`, `UsbSpeed.HIGH`, and sockets `CAM_A`, `CAM_B`, `CAM_C`. Run the test while the camera is free.
-
-```bash
-lsusb
-python -c 'import depthai as dai; print(dai.Device.getAllAvailableDevices())'
-python - <<'PY'
-import depthai as dai
-with dai.Device() as device:
-    print("Camera opened successfully")
-    print("USB speed:", device.getUsbSpeed())
-    print("Camera sensors:", device.getConnectedCameras())
-PY
-```
-
-**Mac, standalone 30-second test.** From the local transfer tab, this copies the [standalone recorder](capture/record_rgb.py) to the Pi’s project folder. It records through the OAK-D directly.
-
-```sh
-scp "$local_car/Robocar2026FallTeam5/mapping/capture/record_rgb.py" \
-  pi@ucsdrobocar-148-05.local:/home/pi/robocar-splats/record_rgb.py
-```
-
-**Pi host.** Set a new session name, record 30 seconds at 15 fps, then wrap the H.264 stream in an MP4 with FFmpeg’s stream-copy mode. `-n` protects an existing output. The temporary MP4 is renamed when FFmpeg finishes so the downloader can recognize completed clips. For a redo, use `take="map_$(date +%Y%m%d_%H%M%S)"` in place of `take=camera_test_01`.
-
-```bash
-cd ~/robocar-splats
-take=camera_test_01
-.venv/bin/python record_rgb.py --output "sessions/$take" --seconds 30 --fps 15 &&
-ffmpeg -nostdin -n -loglevel error -framerate 15 -i "sessions/$take/video.h264" \
-  -c:v copy "sessions/$take/video.partial.mp4" &&
-mv -n "sessions/$take/video.partial.mp4" "sessions/$take/video.mp4"
-```
-
-**Pi host.** `cat` displays the recording’s measured timing. `ffprobe` decodes and counts the stored video frames. Team 5’s original test reported 448 encoded frames, 14.98 fps and a 0.067-second longest gap. The standalone recorder also keeps `frames.csv` with timestamps.
-
-```bash
-cat "sessions/$take/summary.json"
-ffprobe -v error -select_streams v:0 -count_frames \
-  -show_entries stream=codec_name,width,height,nb_read_frames \
-  -of default=noprint_wrappers=1 "sessions/$take/video.mp4"
-```
-
-**Mac.** This copies the whole test session, including timing files, then opens the MP4 in QuickTime. If you used a new session name, set `take` to that name here too. Playback commands belong in the Mac tab.
-
-```sh
-take=camera_test_01
-scp -r "pi@ucsdrobocar-148-05.local:/home/pi/robocar-splats/sessions/$take" "$local_car/sessions/" &&
-open -a "QuickTime Player" "$local_car/sessions/$take/video.mp4"
-```
-
-**Mac, alternative one-command capture.** This is the version used when the standalone recorder was on the Mac. `take` generates a fresh session name. SSH runs Python in the Pi environment, the trailing input redirection sends the local recorder as the program, and FFmpeg wraps the encoded stream in MP4. If you originally downloaded `record_rgb.py` into Downloads, the same command accepts `"$HOME/Downloads/record_rgb.py"` in place of the repository path.
-
-```sh
-take="map_$(date +%Y%m%d_%H%M%S)"
-ssh pi@ucsdrobocar-148-05.local "
-  cd /home/pi/robocar-splats &&
-  .venv/bin/python -u - --output sessions/$take --seconds 30 --fps 15 &&
-  cd sessions/$take &&
-  ffmpeg -nostdin -n -loglevel error -framerate 15 -i video.h264 -c:v copy video.partial.mp4 &&
-  mv -n video.partial.mp4 video.mp4
-" < "$local_car/Robocar2026FallTeam5/mapping/capture/record_rgb.py"
-```
-
-## Record with the controller
-
-**Pi host.** `docker ps -a` lists container names, images and status. The two `ls` commands check the Logitech F710 joystick and the serial-device symlink for the motor controller. Enter the existing team container when its status is **Up**.
-
-```bash
-docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
-ls -l /dev/input/js*
-ls -l /dev/serial/by-id/
-docker exec -it robocar_team5 bash
-```
-
-**Car container.** `printenv` shows the ROS distribution and domain. Team 5 saw `jazzy` and `96`. `type` checks for the class workspace shortcut, `source_ros2` loads it, and `ls` confirms the device paths are visible *inside* Docker. If the VESC serial device is missing here but present on the Pi, check the container’s device mapping before enabling drive.
-
-```bash
-printenv ROS_DISTRO
-printenv ROS_DOMAIN_ID
-type source_ros2
-source_ros2
-ls -l /dev/input/js0 /dev/ttyACM0
-```
-
-**Car container, to inspect the class configuration.** The first file lists enabled ROS launch components and the second lists configured hardware. For the original inspection the car config had `oakd: 1` and `vesc_without_odom: 1`.
-
-```bash
-nav_config=/home/projects/ros2_ws/src/ucsd_robocar_hub2/ucsd_robocar_nav2_pkg/config
-cat "$nav_config/node_config.yaml"
-cat "$nav_config/car_config.yaml"
-```
-
-### Install the team launcher on a fresh course workspace
-
-On Team 5’s configured car, skip the copy and patch steps. Go directly to **Open the installed launcher folder** below.
-
-**Pi host, first installation.** The team keeps the controller source at `~/robocar-manual-capture`. If it is missing, `git clone https://github.com/Really-Wong/Robocar2026FallTeam5.git ~/robocar-manual-capture` creates a checkout. In the block below, `cd` enters that folder. The loop copies each file into the container’s shared ROS workspace and stops on a copy error. The controller uses the **repository-root** `record_rgb.py` with `--until-stopped --mp4`. The earlier standalone test used the recorder in `mapping/capture/`. [Controller launcher](../manual_capture.launch.py) · [Teleop](../robocar_manual_teleop.py) · [Controller recorder](../record_rgb.py)
-
-```bash
-cd ~/robocar-manual-capture &&
-for file in manual_capture.launch.py robocar_manual_teleop.py record_rgb.py \
-  vesc_command_timeout.patch robocar_calibration.patch; do
-  docker cp "$file" "robocar_team5:/home/projects/ros2_ws/src/$file" || break
-done
-```
-
-**Car container, fresh compatible course checkout only.** The first four assignments identify the ROS source tree and its two affected submodules. Each `git apply --check` tests whether its patch fits the installed revision. Both checks must succeed before either change is applied. The actuator patch supplies the team’s VESC timeout and serial-client changes. The calibration patch supplies the settings loaded by the launcher. `colcon build` rebuilds those two packages and `source` loads the result. If a check fails, inspect the installed revision and whether the changes already exist before continuing. [Actuator patch](../vesc_command_timeout.patch) · [Calibration patch](../robocar_calibration.patch)
-
-```bash
-source_ros2
-cd /home/projects/ros2_ws &&
-src_dir="$PWD/src" &&
-hub="$src_dir/ucsd_robocar_hub2" &&
-actuator="$hub/ucsd_robocar_actuator2_pkg" &&
-calibration="$hub/ucsd_robocar_lane_detection2_pkg" &&
-git -C "$actuator" apply --check "$src_dir/vesc_command_timeout.patch" &&
-git -C "$calibration" apply --check "$src_dir/robocar_calibration.patch" &&
-git -C "$actuator" apply "$src_dir/vesc_command_timeout.patch" &&
-git -C "$calibration" apply "$src_dir/robocar_calibration.patch" &&
-colcon build --symlink-install --packages-select \
-  ucsd_robocar_actuator2_pkg ucsd_robocar_lane_detection2_pkg &&
-source install/setup.bash
-```
-
-**Car container. Open the installed launcher folder.** `cd` selects the team’s actual deployment directory. `ls` verifies that the three adjacent scripts the launcher needs are present.
-
-```bash
-cd /home/projects/ros2_ws/src &&
-ls manual_capture.launch.py robocar_manual_teleop.py record_rgb.py
-```
-
-**Car container.** Choose a **container-local** Python interpreter with DepthAI v3, then check its version and FFmpeg. If your team uses a dedicated interpreter, set `capture_python` to that interpreter’s absolute path. If no container interpreter has v3 yet, use the optional installation below.
-
-```bash
-capture_python=$(command -v python3)
-"$capture_python" -c 'import depthai as dai; print(dai.__version__)'
-command -v ffmpeg
-```
-
-**Car container, only if needed.** Create a dedicated environment in `/home/projects`, install DepthAI v3 and select it for the recorder subprocess. The ROS launch shell keeps using its sourced workspace. This block needs the container’s Python venv support. If `command -v ffmpeg` was empty or the container lacks venv support, run `apt-get update && apt-get install -y ffmpeg python3-venv` from a package-admin shell in this Debian/Ubuntu-based container, then repeat the checks.
-
-```bash
-python3 -m venv /home/projects/.venv-capture &&
-/home/projects/.venv-capture/bin/python -m pip install 'depthai>=3,<4' &&
-capture_python=/home/projects/.venv-capture/bin/python
-```
-
-**Car container.** This starts the F710 and recorder in preview mode. `capture_format:=mp4` selects direct OAK-D recording. The default capture format in the launcher is `bag`. `record_python` supplies the chosen interpreter. Use one program at a time to own the camera.
-
-```bash
-ros2 launch "$PWD/manual_capture.launch.py" preview:=true \
-  capture_format:=mp4 record_python:="$capture_python"
-```
-
-Tap the controller’s **record button** (ROS button index `3`) to start, then tap it again to finish. Wait for **Recording saved**. The path is `/home/projects/recordings/run_NNN/rgb/video.mp4`. The script chooses the next run number. Preview leaves the VESC off. For the team’s configured driving session, end the preview with Control-C, use the same launch command with `preview:=false`, and center the throttle before toggling drive (ROS button index `1`). Follow the team’s stand checks in the [driving instructions](../README.md) before a floor run.
-
-**Car container, older ROS bag mode.** After ending the previous launcher, this starts the ROS OAK-D driver and records the launcher’s RGB topic when you tap the same record button. The second tap finalizes `run_NNN/bag/`. In a sourced container shell, `ros2 bag info /home/projects/recordings/run_002/bag` shows that bag’s storage type, topics and message counts.
-
-```bash
-ros2 launch "$PWD/manual_capture.launch.py" preview:=true capture_format:=bag
-```
-
-**Car container, after capture or in a second container shell.** `find` lists finished MP4s with their complete paths. `ros2 topic list -t` shows active topics and types, useful for identifying the RGB topic in bag mode. In MP4 mode the recorder reads the camera directly.
-
-```bash
-find /home/projects/recordings -type f -name 'video.mp4' | sort
-ros2 topic list -t
-```
-
-## Copy recordings to the Mac
-
-**Mac, automatic.** From the transfer tab, run the [downloader](capture/pull_videos.py) on the same network as the car. It looks in `/home/projects/recordings` inside `robocar_team5`, copies finished MP4s, and preserves the nested folder names. Omitting `--watch` performs one scan. With `--watch` it checks every 30 seconds until Control-C. A new clip may need the next scan to appear.
-
-```sh
-python3 "$local_car/Robocar2026FallTeam5/mapping/capture/pull_videos.py" \
-  --container robocar_team5 --watch
-```
-
-For the standalone Pi-host sessions, use `python3 "$local_car/Robocar2026FallTeam5/mapping/capture/pull_videos.py" --watch`. That reads `/home/pi/robocar-splats/sessions` and writes to `~/Documents/RoboCar/sessions`. To point at a different recording folder, add `--source` and its absolute path. [All downloader options](capture/README.md)
-
-**Mac, manual alternative for a whole run.** Set the run printed by the recorder. Use `run_005` or `run_006` in the first line to select those recordings. The SSH command creates a staging folder on the Pi and uses `docker cp` to copy the container directory’s contents into it. `scp -r` then copies that directory to your Mac. `open` opens it in Finder. For the old `run_002` bag, set `run=run_002` and use the same block.
-
-```sh
-run=run_007
-pi_host=pi@ucsdrobocar-148-05.local
-ssh "$pi_host" "mkdir -p '/home/pi/robocar-exports/$run' && docker cp 'robocar_team5:/home/projects/recordings/$run/.' '/home/pi/robocar-exports/$run/'" &&
-mkdir -p "$local_car/recordings" &&
-scp -r "${pi_host}:/home/pi/robocar-exports/${run}" "$local_car/recordings/" &&
-open "$local_car/recordings/$run"
-```
-
-For an MP4, return to [Upload one MP4](#upload-one-mp4). For a run containing `bag/metadata.yaml` and a `.mcap` file, follow the next section.
-
 ## Extract images from a ROS bag
 
-**Mac, older runs such as run_002.** First copy the complete run with the manual transfer above. Keep `metadata.yaml` and all MCAP segments together. The extractor requires Python 3.10 or newer. Check with `python3 --version`. `cd` selects the mapping tools, `venv` creates a separate Python environment, and `pip` installs the ROS bag reader and Pillow. Calling the extractor with only the bag path lists image topics and message counts.
+**Mac, older runs such as run_002.** First copy your complete run to the laptop. Keep `metadata.yaml` and all MCAP segments together. The extractor requires Python 3.10 or newer. Check with `python3 --version`. `cd` selects the mapping tools, `venv` creates a separate Python environment, and `pip` installs the ROS bag reader and Pillow. Calling the extractor with only the bag path lists image topics and message counts.
 
 ```sh
-cd "$local_car/Robocar2026FallTeam5/mapping" &&
+cd "$local_car/Robocar2026FallTeam5/mapping/splat" &&
 python3 -m venv .venv-bag &&
 .venv-bag/bin/python -m pip install -r rosbag/requirements-bag.txt &&
 bag="$local_car/recordings/run_002/bag" &&
@@ -525,9 +299,9 @@ fi
 **Mac.** `ssh` makes the project folder. `scp` copies the repository’s helper script and example generator to your course storage. You can also run this block to install just the mapping tools for an existing project.
 
 ```sh
-mapping="$local_car/Robocar2026FallTeam5/mapping"
+mapping="$local_car/Robocar2026FallTeam5/mapping/splat"
 ssh "$cluster" "mkdir -p '$project'" &&
-scp -r "$mapping/reconstruction/splat_pipeline.sh" "$mapping/examples" "${cluster}:${project}/"
+scp -r "$mapping/splat_pipeline.sh" "$mapping/examples" "${cluster}:${project}/"
 ```
 
 **GPU pod.** `mkdir` creates a practice directory. The generator creates a ZIP with the original 32 colored-block images, their known camera poses, and 6,500 colored seed points. Python’s `zipfile` extracts it. If already generated and extracted, continue with the training command alone. These known poses let the practice scene go straight to training.
@@ -558,4 +332,19 @@ ns-train splatfacto --data "$PWD/data/practice/splat_test_scene" \
 | `bash splat_pipeline.sh train data/earlier_clip_01 1 earlier_clip_01_model1` | Trains using model 1 from the earlier clip and names the experiment. |
 | `bash splat_pipeline.sh export "$config" exports/earlier_clip_01_model1` | Exports the run identified by the config path you supplied. An existing `splat.ply` prompts you to choose another export directory. |
 
-[Team mapping overview](README.md) · [Nerfstudio video processing](https://docs.nerf.studio/quickstart/custom_dataset.html) · [COLMAP matching and camera registration](https://colmap.github.io/tutorial.html) · [Splatfacto training and export](https://docs.nerf.studio/nerfology/methods/splat.html)
+
+## Practice dataset details
+
+
+Use this 32-view synthetic scene to test Splatfacto training. Each RGB image is 320 × 240. The tracked `transforms.json` contains the camera intrinsics and a camera-to-world transform for each numbered view. The generated `points.ply` contains the 6,500 colored points used to initialize training.
+
+## Recreate the dataset
+
+Run the following from `examples/splat_test_scene/` with Python, NumPy and Pillow installed. These packages are included in the Nerfstudio GPU environment used by the team.
+
+```bash
+python3 generate.py colored_blocks.zip &&
+python3 -m zipfile -e colored_blocks.zip .
+```
+
+The archive contains `splat_test_scene/images/view_000.png` through `view_031.png`, `splat_test_scene/transforms.json` and `splat_test_scene/points.ply`. The original test used this generator with seed 148. Regeneration was checked against the original practice bundle for all 32 images, the camera metadata and the seed cloud.
